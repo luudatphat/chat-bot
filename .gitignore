@@ -161,6 +161,9 @@ ENV/
 env.bak/
 venv.bak/
 
+# Generated article Markdown
+/articles/
+
 # Conda environments
 conda-meta/
 
