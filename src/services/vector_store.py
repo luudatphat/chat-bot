@@ -12,6 +12,7 @@ from openai import APIError, APIStatusError, OpenAI
 from openai.types.vector_stores import VectorStoreFile
 
 from src.config import Section
+from src.utils.logger import LOGGER
 
 SOURCE = "optisigns-zendesk"
 CHUNK_SIZE = 800
@@ -158,10 +159,12 @@ class VectorStore:
         return result
 
     def _attach_document(self, document: MarkdownDocument) -> VectorStoreFile:
+        LOGGER.info("article_id=%s uploading Markdown to OpenAI", document.article_id)
         uploaded = self.client.files.create(
             file=(document.filename, document.content, "text/markdown"),
             purpose="assistants",
         )
+        LOGGER.info("article_id=%s attaching uploaded file %s", document.article_id, uploaded.id)
         try:
             return self.client.vector_stores.files.create(
                 self.store_id,
@@ -181,16 +184,19 @@ class VectorStore:
         """Attach a document or resume an existing attachment, then confirm indexing."""
         file = attachment if attachment is not None else self._attach_document(document)
         if file.status == "in_progress":
+            LOGGER.info("article_id=%s waiting for indexing file=%s", document.article_id, file.id)
             file = self.client.vector_stores.files.poll(
                 file.id, vector_store_id=self.store_id, max_wait_seconds=INDEX_TIMEOUT
             )
         if file.status != "completed":
             detail = f" ({file.last_error.code})" if file.last_error else ""
             raise VectorStoreError(f"Indexing {file.id} returned {file.status}{detail}")
+        LOGGER.info("article_id=%s indexing completed file=%s", document.article_id, file.id)
         return file
 
     def upload_documents(self, documents: Sequence[MarkdownDocument]) -> UploadResult:
         """Index new documents and resume matching attachments from an interrupted run."""
+        LOGGER.info("Reading existing Vector Store attachments")
         existing = self.list_managed_files()
         pending: list[tuple[MarkdownDocument, VectorStoreFile | None, int]] = []
         skipped = 0
@@ -203,6 +209,7 @@ class VectorStore:
                     )
                 if match.status == "completed":
                     skipped += 1
+                    LOGGER.info("article_id=%s skipped; matching file indexed", document.article_id)
                     continue
                 if match.status != "in_progress":
                     raise VectorStoreError(
@@ -211,7 +218,11 @@ class VectorStore:
             pending.append((document, match, estimate_chunks(document.content)))
 
         for document, match, _ in pending:
-            self.index_document(document, match)
+            try:
+                self.index_document(document, match)
+            except (APIError, OSError, VectorStoreError):
+                LOGGER.error("article_id=%s upload or indexing failed", document.article_id)
+                raise
 
         return UploadResult(
             files_indexed=len(pending),
@@ -221,8 +232,12 @@ class VectorStore:
 
     def detach_file(self, file: VectorStoreFile) -> None:
         """Remove a managed attachment while preserving its underlying OpenAI file."""
-        if file.vector_store_id != self.store_id or (file.attributes or {}).get("source") != SOURCE:
+        attributes = file.attributes or {}
+        if file.vector_store_id != self.store_id or attributes.get("source") != SOURCE:
             raise VectorStoreError(f"Refusing to detach unmanaged file {file.id}")
+        article_id = attributes.get("article_id", "unknown")
+        LOGGER.info("article_id=%s detaching old file=%s", article_id, file.id)
         result = self.client.vector_stores.files.delete(file.id, vector_store_id=self.store_id)
         if not result.deleted:
             raise VectorStoreError(f"OpenAI did not confirm detachment of {file.id}")
+        LOGGER.info("article_id=%s detached old file=%s", article_id, file.id)

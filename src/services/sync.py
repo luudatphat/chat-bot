@@ -18,6 +18,7 @@ from src.services.vector_store import (
     describe_api_error,
     estimate_chunks,
 )
+from src.utils.logger import LOGGER, safe_message
 
 Action = Literal["added", "updated", "skipped"]
 
@@ -32,7 +33,7 @@ class SyncChange:
 
 @dataclass
 class SyncResult:
-    total_articles: int
+    total_articles: int | None
     counts: Counter[Action] = field(default_factory=Counter)
     files_indexed: int = 0
     estimated_chunks_indexed: int = 0
@@ -44,6 +45,19 @@ class SyncResult:
     @property
     def failed(self) -> int:
         return len(self.errors)
+
+    def metrics(self) -> dict[str, int | None]:
+        return {
+            "total_articles": self.total_articles,
+            "added": self.counts["added"],
+            "updated": self.counts["updated"],
+            "skipped": self.counts["skipped"],
+            "failed": self.failed,
+            "files_indexed": self.files_indexed,
+            "estimated_chunks_indexed": self.estimated_chunks_indexed,
+            "attachments_detached": self.attachments_detached,
+            "cleanup_pending": self.cleanup_pending,
+        }
 
 
 def _plan_change(
@@ -75,10 +89,14 @@ def _plan_change(
 
 def sync_articles(store: VectorStore, sections: Sequence[Section], *, dry_run: bool) -> SyncResult:
     """Read and validate both sides before making changes to any attachment."""
+    LOGGER.info("Reading managed Vector Store attachments")
     existing = defaultdict(list)
     for article_id, file in store.iter_managed_files():
         existing[article_id].append(file)
 
+    LOGGER.info("Fetching Zendesk articles from %s sections", len(sections))
+    articles = fetch_articles(sections)
+    LOGGER.info("Rendering and comparing %s Zendesk articles", len(articles))
     documents = [
         MarkdownDocument(
             article_id=article.id,
@@ -88,7 +106,7 @@ def sync_articles(store: VectorStore, sections: Sequence[Section], *, dry_run: b
             content=render_article(article).encode("utf-8"),
             updated_at=article.updated_at,
         )
-        for article in fetch_articles(sections)
+        for article in articles
     ]
     changes = [_plan_change(doc, existing.get(str(doc.article_id), [])) for doc in documents]
     result = SyncResult(
@@ -107,6 +125,7 @@ def sync_articles(store: VectorStore, sections: Sequence[Section], *, dry_run: b
             continue
 
         try:
+            LOGGER.info("article_id=%s action=%s", change.document.article_id, change.action)
             if change.action != "skipped":
                 chunks = estimate_chunks(change.document.content)
                 store.index_document(change.document, change.matching_file)
@@ -118,9 +137,11 @@ def sync_articles(store: VectorStore, sections: Sequence[Section], *, dry_run: b
                 store.detach_file(obsolete)
                 result.attachments_detached += 1
                 result.cleanup_pending -= 1
-        except (APIError, OSError, VectorStoreError) as exc:
+        except (APIError, OSError, ValueError, VectorStoreError) as exc:
             detail = describe_api_error(exc) if isinstance(exc, APIError) else str(exc)
-            result.errors.append(f"article_id={change.document.article_id} {detail}")
+            message = safe_message(f"article_id={change.document.article_id} {detail}")
+            LOGGER.error("%s", message)
+            result.errors.append(message)
         else:
             result.counts[change.action] += 1
 

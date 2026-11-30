@@ -249,13 +249,14 @@ def test_sync_rejects_malformed_managed_metadata_before_writes(api):
     ("argv", "dry_run", "exit_code"),
     [([], False, 1), (["sync", "--dry-run"], True, 0)],
 )
-def test_sync_cli_default_and_dry_run(argv, dry_run, exit_code, capsys, monkeypatch):
+def test_sync_cli_default_and_dry_run(argv, dry_run, exit_code, capsys, monkeypatch, tmp_path):
     result = SyncResult(total_articles=1)
     if exit_code:
         result.errors.append("article_id=101 indexing failed")
     else:
         result.counts["skipped"] = 1
     run = Mock(return_value=result)
+    monkeypatch.setattr(main, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(main, "sync_articles", run)
     monkeypatch.setattr(main, "load_sections", lambda: [SECTION])
     monkeypatch.setattr(main, "load_environment", lambda: None)

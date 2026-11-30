@@ -80,3 +80,9 @@ command runs one sync and exits. It skips unchanged articles, and detaches old
 versions only after the replacement indexes successfully. Articles absent from
 the fetched sections are left in the store. Run one sync at a time for each
 store.
+
+Sync writes progress to the terminal and `logs/daily-job.log`. Its latest
+result is saved in `logs/sync-report.json`, including the run mode, UTC
+timestamps, article counts, and errors. If the source count is unavailable,
+the report records `total_articles: null`. Standalone upload writes progress
+to the terminal and `logs/upload.log`.
