@@ -1,0 +1,127 @@
+"""Synchronize changed Zendesk articles with the configured OpenAI store."""
+
+from collections import Counter, defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Literal
+
+from openai import APIError
+from openai.types.vector_stores import VectorStoreFile
+
+from src.config import Section
+from src.services.markdown import article_filename, render_article
+from src.services.scraper import fetch_articles
+from src.services.vector_store import (
+    MarkdownDocument,
+    VectorStore,
+    VectorStoreError,
+    describe_api_error,
+    estimate_chunks,
+)
+
+Action = Literal["added", "updated", "skipped"]
+
+
+@dataclass(frozen=True)
+class SyncChange:
+    document: MarkdownDocument
+    action: Action
+    matching_file: VectorStoreFile | None
+    obsolete_files: list[VectorStoreFile]
+
+
+@dataclass
+class SyncResult:
+    total_articles: int
+    counts: Counter[Action] = field(default_factory=Counter)
+    files_indexed: int = 0
+    estimated_chunks_indexed: int = 0
+    attachments_detached: int = 0
+    cleanup_pending: int = 0
+    errors: list[str] = field(default_factory=list)
+    planned_changes: list[str] = field(default_factory=list)
+
+    @property
+    def failed(self) -> int:
+        return len(self.errors)
+
+
+def _plan_change(
+    document: MarkdownDocument, existing: Sequence[VectorStoreFile]
+) -> SyncChange:
+    completed = [file for file in existing if file.status == "completed"]
+    matches = [file for file in existing if document.matches_version(file.attributes)]
+    # Prefer an indexed copy. Resume an in-progress copy if available.
+    ready = max(
+        (file for file in matches if file.status == "completed"),
+        key=lambda file: (file.created_at, file.id),
+        default=None,
+    )
+    action: Action
+    if ready is not None:
+        matching_file = ready
+        action = "skipped"
+    else:
+        matching_file = max(
+            (file for file in matches if file.status == "in_progress"),
+            key=lambda file: (file.created_at, file.id),
+            default=None,
+        )
+        action = "updated" if completed else "added"
+
+    obsolete = [file for file in existing if matching_file is None or file.id != matching_file.id]
+    return SyncChange(document, action, matching_file, obsolete)
+
+
+def sync_articles(store: VectorStore, sections: Sequence[Section], *, dry_run: bool) -> SyncResult:
+    """Read and validate both sides before making changes to any attachment."""
+    existing = defaultdict(list)
+    for article_id, file in store.iter_managed_files():
+        existing[article_id].append(file)
+
+    documents = [
+        MarkdownDocument(
+            article_id=article.id,
+            section_id=article.section.id,
+            article_url=article.html_url,
+            filename=article_filename(article),
+            content=render_article(article).encode("utf-8"),
+            updated_at=article.updated_at,
+        )
+        for article in fetch_articles(sections)
+    ]
+    changes = [_plan_change(doc, existing.get(str(doc.article_id), [])) for doc in documents]
+    result = SyncResult(
+        total_articles=len(changes),
+        cleanup_pending=sum(len(change.obsolete_files) for change in changes),
+    )
+
+    for change in changes:
+        if dry_run:
+            result.counts[change.action] += 1
+            if change.action != "skipped" or change.obsolete_files:
+                result.planned_changes.append(
+                    f"article_id={change.document.article_id} action={change.action} "
+                    f"attachments_to_detach={len(change.obsolete_files)}"
+                )
+            continue
+
+        try:
+            if change.action != "skipped":
+                chunks = estimate_chunks(change.document.content)
+                store.index_document(change.document, change.matching_file)
+                result.files_indexed += 1
+                result.estimated_chunks_indexed += chunks
+
+            # A matching completed copy is available at this point.
+            for obsolete in change.obsolete_files:
+                store.detach_file(obsolete)
+                result.attachments_detached += 1
+                result.cleanup_pending -= 1
+        except (APIError, OSError, VectorStoreError) as exc:
+            detail = describe_api_error(exc) if isinstance(exc, APIError) else str(exc)
+            result.errors.append(f"article_id={change.document.article_id} {detail}")
+        else:
+            result.counts[change.action] += 1
+
+    return result

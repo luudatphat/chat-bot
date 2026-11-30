@@ -96,6 +96,13 @@ def render_article(article: Article) -> str:
     return f"# {title}\n\nArticle URL: {article.html_url}\n\n{body.rstrip()}\n"
 
 
+def article_filename(article: Article) -> str:
+    title = unicodedata.normalize("NFKD", article.title)
+    slug = title.encode("ascii", errors="ignore").decode().lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", slug).strip("-")[:120].rstrip("-")
+    return f"{article.id}-{slug or 'article'}.md"
+
+
 def _article_path(article: Article, output_dir: Path) -> Path:
     section_dir = output_dir / article.section.slug
     existing = list(section_dir.glob(f"{article.id}-*.md"))
@@ -104,10 +111,7 @@ def _article_path(article: Article, output_dir: Path) -> Path:
     if existing:
         return existing[0]
 
-    title = unicodedata.normalize("NFKD", article.title)
-    slug = title.encode("ascii", errors="ignore").decode().lower()
-    slug = re.sub(r"[^a-z0-9]+", "-", slug).strip("-")[:120].rstrip("-")
-    return section_dir / f"{article.id}-{slug or 'article'}.md"
+    return section_dir / article_filename(article)
 
 
 def _write_article(path: Path, content: bytes) -> None:

@@ -1,7 +1,7 @@
 """Upload Markdown documents and track OpenAI Vector Store indexing."""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -30,15 +30,42 @@ class MarkdownDocument:
     article_url: str
     filename: str
     content: bytes
+    updated_at: str | None = None
+
+    def __post_init__(self) -> None:
+        url = urlsplit(self.article_url)
+        if (
+            url.scheme != "https"
+            or url.netloc != "support.optisigns.com"
+            or not re.match(rf"/hc/en-us/articles/{self.article_id}(?:-|/|$)", url.path)
+            or len(self.article_url) > 512
+        ):
+            raise ValueError(f"Invalid article URL for article {self.article_id}")
+        if self.updated_at is not None and (
+            not isinstance(self.updated_at, str) or len(self.updated_at) > 512
+        ):
+            raise ValueError(f"Invalid updated_at for article {self.article_id}")
 
     def attributes(self) -> dict[str, str]:
-        return {
+        attributes = {
             "source": SOURCE,
             "article_id": str(self.article_id),
             "section_id": str(self.section_id),
             "article_url": self.article_url,
             "content_hash": sha256(self.content).hexdigest(),
         }
+        if self.updated_at:
+            attributes["updated_at"] = self.updated_at
+        return attributes
+
+    def matches_version(self, stored: Mapping[str, str | float | bool] | None) -> bool:
+        """Compare content and stable metadata across all import versions."""
+        attributes = stored or {}
+        return all(
+            attributes.get(key) == value
+            for key, value in self.attributes().items()
+            if key != "updated_at"
+        )
 
 
 @dataclass(frozen=True)
@@ -67,15 +94,8 @@ def load_documents(
             if len(lines) < 5 or not lines[0].startswith("# ") or not lines[2].startswith("Article URL: "):
                 raise ValueError(f"Markdown export is missing its title or Article URL: {path}")
             article_url = lines[2].removeprefix("Article URL: ").strip()
-            url = urlsplit(article_url)
-            if (
-                url.scheme != "https"
-                or url.netloc != "support.optisigns.com"
-                or not re.match(rf"/hc/en-us/articles/{document_id}(?:-|/|$)", url.path)
-                or len(article_url) > 512
-                or not any(line.strip() for line in lines[4:])
-            ):
-                raise ValueError(f"Invalid article URL or empty Markdown body: {path}")
+            if not any(line.strip() for line in lines[4:]):
+                raise ValueError(f"Empty Markdown body: {path}")
             documents[document_id] = MarkdownDocument(
                 document_id, section.id, article_url, path.name, content
             )
@@ -103,9 +123,8 @@ class VectorStore:
         self.client = client
         self.store_id = store_id
 
-    def list_managed_files(self) -> dict[str, VectorStoreFile]:
-        """Read all pages and require consistent metadata for application files."""
-        result: dict[str, VectorStoreFile] = {}
+    def iter_managed_files(self) -> Iterator[tuple[str, VectorStoreFile]]:
+        """Read all pages and validate the metadata for application files."""
         # Iterating an SDK cursor page follows all subsequent pages.
         for file in self.client.vector_stores.files.list(self.store_id):
             attributes = file.attributes
@@ -127,6 +146,12 @@ class VectorStore:
                 or file.vector_store_id != self.store_id
             ):
                 raise VectorStoreError(f"Invalid metadata on managed Vector Store file {file.id}")
+            yield article_id, file
+
+    def list_managed_files(self) -> dict[str, VectorStoreFile]:
+        """Read a store that is expected to contain one attachment per article."""
+        result: dict[str, VectorStoreFile] = {}
+        for article_id, file in self.iter_managed_files():
             if article_id in result:
                 raise VectorStoreError(f"Multiple managed Vector Store files for article {article_id}")
             result[article_id] = file
@@ -150,7 +175,11 @@ class VectorStore:
                 f"article {document.article_id} ({describe_api_error(exc)})"
             ) from exc
 
-    def _wait_until_indexed(self, file: VectorStoreFile) -> None:
+    def index_document(
+        self, document: MarkdownDocument, attachment: VectorStoreFile | None = None
+    ) -> VectorStoreFile:
+        """Attach a document or resume an existing attachment, then confirm indexing."""
+        file = attachment if attachment is not None else self._attach_document(document)
         if file.status == "in_progress":
             file = self.client.vector_stores.files.poll(
                 file.id, vector_store_id=self.store_id, max_wait_seconds=INDEX_TIMEOUT
@@ -158,6 +187,7 @@ class VectorStore:
         if file.status != "completed":
             detail = f" ({file.last_error.code})" if file.last_error else ""
             raise VectorStoreError(f"Indexing {file.id} returned {file.status}{detail}")
+        return file
 
     def upload_documents(self, documents: Sequence[MarkdownDocument]) -> UploadResult:
         """Index new documents and resume matching attachments from an interrupted run."""
@@ -165,11 +195,9 @@ class VectorStore:
         pending: list[tuple[MarkdownDocument, VectorStoreFile | None, int]] = []
         skipped = 0
         for document in documents:
-            attributes = document.attributes()
-            match = existing.get(attributes["article_id"])
+            match = existing.get(str(document.article_id))
             if match is not None:
-                stored = match.attributes or {}
-                if any(stored.get(key) != attributes[key] for key in attributes):
+                if not document.matches_version(match.attributes):
                     raise VectorStoreError(
                         f"Article {document.article_id} already has a different version in the store"
                     )
@@ -183,8 +211,7 @@ class VectorStore:
             pending.append((document, match, estimate_chunks(document.content)))
 
         for document, match, _ in pending:
-            file = match if match is not None else self._attach_document(document)
-            self._wait_until_indexed(file)
+            self.index_document(document, match)
 
         return UploadResult(
             files_indexed=len(pending),

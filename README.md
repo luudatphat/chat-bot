@@ -67,3 +67,16 @@ python main.py ask "How do I add a YouTube video?"
 The CLI searches the configured store and prints up to three verified
 article URLs. The [Playground screenshot](docs/screenshots/youtube-playground.png)
 shows the YouTube question, answer, and source URL.
+
+## Sync changes from Zendesk
+
+```sh
+python main.py sync --dry-run
+python main.py
+```
+
+Preview compares fresh Zendesk Markdown with the configured store. The default
+command runs one sync and exits. It skips unchanged articles, and detaches old
+versions only after the replacement indexes successfully. Articles absent from
+the fetched sections are left in the store. Run one sync at a time for each
+store.

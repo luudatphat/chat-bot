@@ -10,6 +10,7 @@ from src.config import PROJECT_ROOT, load_environment, load_sections, require_en
 from src.services.chatbot import ChatbotError, ask_chatbot
 from src.services.markdown import save_articles
 from src.services.scraper import ZendeskError, fetch_articles
+from src.services.sync import sync_articles
 from src.services.vector_store import (
     VectorStore,
     VectorStoreError,
@@ -70,9 +71,33 @@ def run_ask(args: argparse.Namespace) -> None:
     print(answer)
 
 
+def run_sync(args: argparse.Namespace) -> int:
+    store_id = require_env("VECTOR_STORE_ID")
+    sections = load_sections()
+    with openai_client() as client:
+        result = sync_articles(VectorStore(client, store_id), sections, dry_run=args.dry_run)
+    for change in result.planned_changes:
+        print(f"Would sync {change}")
+    mode = "dry-run" if args.dry_run else "sync"
+    print(
+        f"mode={mode} total_articles={result.total_articles} "
+        f"added={result.counts['added']} updated={result.counts['updated']} "
+        f"skipped={result.counts['skipped']} failed={result.failed} "
+        f"files_indexed={result.files_indexed} "
+        f"estimated_chunks_indexed={result.estimated_chunks_indexed} "
+        f"attachments_detached={result.attachments_detached} cleanup_pending={result.cleanup_pending}"
+    )
+    for error in result.errors:
+        print(f"sync: {error}", file=sys.stderr)
+    return int(result.failed > 0)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Knowledge base tooling")
+    parser = argparse.ArgumentParser(
+        description="Knowledge base tooling. The default command runs a one-shot sync."
+    )
     commands = parser.add_subparsers(dest="command")
+    parser.set_defaults(command="sync", handler=run_sync, dry_run=False)
     fetch_parser = commands.add_parser("fetch", help="list articles in the configured Zendesk scope")
     fetch_parser.set_defaults(handler=run_fetch)
     scrape_parser = commands.add_parser("scrape", help="save articles as Markdown")
@@ -85,21 +110,20 @@ def main(argv: list[str] | None = None) -> int:
     ask_parser = commands.add_parser("ask", help="answer a question using indexed support articles")
     ask_parser.add_argument("question", help="support question to answer")
     ask_parser.set_defaults(handler=run_ask)
+    sync_parser = commands.add_parser("sync", help="synchronize Zendesk changes with the store")
+    sync_parser.add_argument("--dry-run", action="store_true", help="preview changes without writing")
+    sync_parser.set_defaults(handler=run_sync)
     args = parser.parse_args(argv)
-    if args.command is None:
-        parser.print_help()
-        return 0
 
     load_environment()
     try:
-        args.handler(args)
+        return args.handler(args) or 0
     except APIError as exc:
         print(f"{args.command}: OpenAI API request failed ({describe_api_error(exc)})", file=sys.stderr)
         return 1
     except (OSError, ValueError, ZendeskError, VectorStoreError, ChatbotError) as exc:
         print(f"{args.command}: {exc}", file=sys.stderr)
         return 1
-    return 0
 
 
 if __name__ == "__main__":

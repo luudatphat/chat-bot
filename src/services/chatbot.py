@@ -91,7 +91,7 @@ def _format_answer(response: Response, store: VectorStore) -> str:
     missing = possible_sources - urls_by_file.keys()
     if missing:
         # File Search may return file IDs without the attached attributes.
-        for file in store.list_managed_files().values():
+        for _, file in store.iter_managed_files():
             url = (file.attributes or {}).get("article_url")
             if file.id in missing and file.status == "completed" and isinstance(url, str):
                 if url.startswith(ARTICLE_URL_PREFIX):
