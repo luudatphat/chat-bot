@@ -7,6 +7,7 @@ import sys
 from openai import APIError, OpenAI
 
 from src.config import PROJECT_ROOT, load_environment, load_sections, require_env
+from src.services.chatbot import ChatbotError, ask_chatbot
 from src.services.markdown import save_articles
 from src.services.scraper import ZendeskError, fetch_articles
 from src.services.vector_store import (
@@ -61,6 +62,14 @@ def run_upload(args: argparse.Namespace) -> None:
     )
 
 
+def run_ask(args: argparse.Namespace) -> None:
+    model = require_env("OPENAI_MODEL")
+    store_id = require_env("VECTOR_STORE_ID")
+    with openai_client() as client:
+        answer = ask_chatbot(client, model, store_id, args.question)
+    print(answer)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Knowledge base tooling")
     commands = parser.add_subparsers(dest="command")
@@ -73,6 +82,9 @@ def main(argv: list[str] | None = None) -> int:
     upload_parser = commands.add_parser("upload", help="index saved Markdown files in the Vector Store")
     upload_parser.add_argument("--article-id", type=int, help="upload one article by its Zendesk ID")
     upload_parser.set_defaults(handler=run_upload)
+    ask_parser = commands.add_parser("ask", help="answer a question using indexed support articles")
+    ask_parser.add_argument("question", help="support question to answer")
+    ask_parser.set_defaults(handler=run_ask)
     args = parser.parse_args(argv)
     if args.command is None:
         parser.print_help()
@@ -84,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     except APIError as exc:
         print(f"{args.command}: OpenAI API request failed ({describe_api_error(exc)})", file=sys.stderr)
         return 1
-    except (OSError, ValueError, ZendeskError, VectorStoreError) as exc:
+    except (OSError, ValueError, ZendeskError, VectorStoreError, ChatbotError) as exc:
         print(f"{args.command}: {exc}", file=sys.stderr)
         return 1
     return 0

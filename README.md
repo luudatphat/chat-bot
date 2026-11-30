@@ -54,3 +54,16 @@ OpenAI's automatic chunking currently uses 800-token chunks with 400-token
 overlap. The CLI estimates indexed chunks from the Markdown with the
 `cl100k_base` tokenizer. The Vector Store API reports indexing status and usage
 in bytes. See the [file indexing reference](https://developers.openai.com/api/reference/resources/vector_stores/subresources/files/methods/create).
+
+## Ask the chatbot
+
+Set `OPENAI_MODEL` in `.env` to a model with File Search access, such as
+`gpt-6-luna`, which was used for the Playground demo.
+
+```sh
+python main.py ask "How do I add a YouTube video?"
+```
+
+The CLI searches the configured store and prints up to three verified
+article URLs. The [Playground screenshot](docs/screenshots/youtube-playground.png)
+shows the YouTube question, answer, and source URL.
