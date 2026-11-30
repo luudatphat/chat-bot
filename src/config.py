@@ -1,6 +1,7 @@
 """Load local environment settings."""
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,3 +48,10 @@ def load_sections(path: Path = SECTIONS_PATH) -> list[Section]:
 def load_environment(dotenv_path: Path = PROJECT_ROOT / ".env") -> None:
     """Load local defaults while preserving values set by the caller."""
     load_dotenv(dotenv_path, override=False)
+
+
+def require_env(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise ValueError(f"Set {name} in .env or the environment")
+    return value

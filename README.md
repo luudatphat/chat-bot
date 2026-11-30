@@ -32,3 +32,25 @@ They contain the title, source URL, and converted article body. Relative links a
 table-of-contents anchors remain as authored in the source. Each article keeps its
 existing filename within the section if its title changes. Run `scrape` after
 cloning to generate the files for review.
+
+## Index the Markdown in OpenAI
+
+Copy `.env.sample` to `.env` and set `OPENAI_API_KEY`. Run
+`python main.py setup-store` and save the printed `VECTOR_STORE_ID` in `.env`.
+Subsequent runs of `setup-store` verify the configured store.
+
+```sh
+python main.py upload --article-id 360051014713
+python main.py upload
+```
+
+Use a store dedicated to these exports and run one upload at a time. Already
+indexed files with matching article IDs and SHA-256 hashes are skipped. An
+existing attachment with different Markdown bytes stops the import. If an
+upload succeeds and attachment fails, the CLI reports the uploaded file ID for
+inspection.
+
+OpenAI's automatic chunking currently uses 800-token chunks with 400-token
+overlap. The CLI estimates indexed chunks from the Markdown with the
+`cl100k_base` tokenizer. The Vector Store API reports indexing status and usage
+in bytes. See the [file indexing reference](https://developers.openai.com/api/reference/resources/vector_stores/subresources/files/methods/create).
