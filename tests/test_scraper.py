@@ -12,6 +12,7 @@ from src.services.scraper import (
     YOUTUBE_SECTION_ID,
     ZendeskError,
     fetch_articles,
+    fetch_initial_articles,
 )
 
 YOUTUBE = Section(YOUTUBE_SECTION_ID, "YouTube", "youtube")
@@ -48,12 +49,12 @@ def test_fetch_follows_next_page_and_deduplicates_by_id(monkeypatch):
     get = mock_get(
         monkeypatch,
         response([youtube], next_page="?page=2"),
-        response([youtube, *(article_row(i) for i in range(1, 30))]),
+        response([youtube, article_row(1)]),
     )
 
     articles = fetch_articles([YOUTUBE])
 
-    assert len(articles) == 30
+    assert len(articles) == 2
     assert articles[0].id == YOUTUBE_ARTICLE_ID
     assert articles[0].body == "<p>Article body</p>"
     assert [call.args[0] for call in get.call_args_list] == [ENDPOINT, f"{ENDPOINT}?page=2"]
@@ -79,11 +80,29 @@ def test_fetch_reports_http_error_even_after_a_successful_page(monkeypatch):
     [
         ([], "Missing required YouTube article"),
         ([article_row(YOUTUBE_ARTICLE_ID)], "Expected at least 30"),
+    ],
+)
+def test_initial_fetch_requires_youtube_and_thirty_articles(monkeypatch, rows, error):
+    mock_get(monkeypatch, response(rows))
+
+    with pytest.raises(ZendeskError, match=error):
+        fetch_initial_articles([YOUTUBE])
+
+
+def test_daily_fetch_accepts_a_small_dataset_without_the_required_demo_article(monkeypatch):
+    mock_get(monkeypatch, response([article_row(1)]))
+
+    assert [article.id for article in fetch_articles([YOUTUBE])] == [1]
+
+
+@pytest.mark.parametrize(
+    ("rows", "error"),
+    [
         ([{**article_row(YOUTUBE_ARTICLE_ID), "locale": "fr"}], "unexpected section or locale"),
         ([{**article_row(YOUTUBE_ARTICLE_ID), "body": None}], "HTML body"),
     ],
 )
-def test_fetch_rejects_incomplete_or_invalid_articles(monkeypatch, rows, error):
+def test_fetch_rejects_invalid_articles(monkeypatch, rows, error):
     mock_get(monkeypatch, response(rows))
 
     with pytest.raises(ZendeskError, match=error):

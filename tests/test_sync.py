@@ -154,6 +154,26 @@ def test_failed_indexing_keeps_the_completed_previous_version(api):
     api.files.delete.assert_not_called()
 
 
+def test_retry_cleans_failed_attachments_and_keeps_the_completed_version(api):
+    api.sources.append(article(101))
+    api.state["file-old"] = attachment(article(101, "<p>Old.</p>"), "file-old")
+    api.fail_indexing.add("101")
+
+    first = sync_articles(api.store, [SECTION], dry_run=False)
+    assert first.failed == 1
+
+    api.events.clear()
+    second = sync_articles(api.store, [SECTION], dry_run=False)
+
+    assert second.failed == 1
+    assert second.attachments_detached == 1
+    assert api.events[0] == ("detach", "file-new-1")
+    assert set(api.state) == {"file-old", "file-new-2"}
+    assert api.state["file-old"].status == "completed"
+    assert api.state["file-new-2"].status == "failed"
+    api.client.files.delete.assert_not_called()
+
+
 def test_retry_reconciles_duplicates_after_a_cleanup_failure(api):
     api.sources.append(article(101))
     api.state["file-old"] = attachment(article(101, "<p>Old.</p>"), "file-old")

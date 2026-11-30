@@ -111,10 +111,18 @@ def fetch_articles(sections: Sequence[Section]) -> list[Article]:
         for section in sections:
             for article in _section_articles(session, section):
                 articles.setdefault(article.id, article)
+    return list(articles.values())
 
-    required_article = articles.get(YOUTUBE_ARTICLE_ID)
-    if required_article is None or required_article.section.id != YOUTUBE_SECTION_ID:
+
+def fetch_initial_articles(sections: Sequence[Section]) -> list[Article]:
+    """Fetch articles and check the initial dataset requirements."""
+    articles = fetch_articles(sections)
+    has_required_article = any(
+        article.id == YOUTUBE_ARTICLE_ID and article.section.id == YOUTUBE_SECTION_ID
+        for article in articles
+    )
+    if not has_required_article:
         raise ZendeskError(f"Missing required YouTube article {YOUTUBE_ARTICLE_ID}")
     if len(articles) < MIN_ARTICLES:
         raise ZendeskError(f"Expected at least {MIN_ARTICLES} unique articles, got {len(articles)}")
-    return list(articles.values())
+    return articles

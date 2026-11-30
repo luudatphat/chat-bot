@@ -18,9 +18,10 @@ from src.services.vector_store import (
     describe_api_error,
     estimate_chunks,
 )
-from src.utils.logger import LOGGER, safe_message
+from src.utils.logger import LOGGER, safe_message, utc_timestamp
 
 Action = Literal["added", "updated", "skipped"]
+FAILED_INDEX_STATES = {"failed", "cancelled"}
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,20 @@ class SyncResult:
             "cleanup_pending": self.cleanup_pending,
         }
 
+    def report(self, *, mode: str, started_at: str, run_error: str | None) -> dict[str, object]:
+        errors = [safe_message(error) for error in self.errors]
+        if run_error is not None:
+            errors.append(safe_message(run_error))
+        return {
+            "started_at": started_at,
+            "finished_at": utc_timestamp(),
+            "mode": mode,
+            "status": "failed" if errors else "success",
+            **self.metrics(),
+            "errors": errors,
+            "planned_changes": self.planned_changes,
+        }
+
 
 def _plan_change(
     document: MarkdownDocument, existing: Sequence[VectorStoreFile]
@@ -85,6 +100,37 @@ def _plan_change(
 
     obsolete = [file for file in existing if matching_file is None or file.id != matching_file.id]
     return SyncChange(document, action, matching_file, obsolete)
+
+
+def _detach_files(
+    store: VectorStore, files: Sequence[VectorStoreFile], result: SyncResult
+) -> None:
+    for file in files:
+        store.detach_file(file)
+        result.attachments_detached += 1
+        result.cleanup_pending -= 1
+
+
+def _apply_change(store: VectorStore, change: SyncChange, result: SyncResult) -> None:
+    LOGGER.info("article_id=%s action=%s", change.document.article_id, change.action)
+    failed_files = []
+    remaining_files = []
+    for file in change.obsolete_files:
+        if file.status in FAILED_INDEX_STATES:
+            failed_files.append(file)
+        else:
+            remaining_files.append(file)
+
+    # Failed attachments do not serve content and can be removed before retrying.
+    _detach_files(store, failed_files, result)
+    if change.action != "skipped":
+        chunks = estimate_chunks(change.document.content)
+        store.index_document(change.document, change.matching_file)
+        result.files_indexed += 1
+        result.estimated_chunks_indexed += chunks
+
+    # A matching completed copy is available before removing older versions.
+    _detach_files(store, remaining_files, result)
 
 
 def sync_articles(store: VectorStore, sections: Sequence[Section], *, dry_run: bool) -> SyncResult:
@@ -125,18 +171,7 @@ def sync_articles(store: VectorStore, sections: Sequence[Section], *, dry_run: b
             continue
 
         try:
-            LOGGER.info("article_id=%s action=%s", change.document.article_id, change.action)
-            if change.action != "skipped":
-                chunks = estimate_chunks(change.document.content)
-                store.index_document(change.document, change.matching_file)
-                result.files_indexed += 1
-                result.estimated_chunks_indexed += chunks
-
-            # A matching completed copy is available at this point.
-            for obsolete in change.obsolete_files:
-                store.detach_file(obsolete)
-                result.attachments_detached += 1
-                result.cleanup_pending -= 1
+            _apply_change(store, change, result)
         except (APIError, OSError, ValueError, VectorStoreError) as exc:
             detail = describe_api_error(exc) if isinstance(exc, APIError) else str(exc)
             message = safe_message(f"article_id={change.document.article_id} {detail}")

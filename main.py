@@ -9,7 +9,7 @@ from openai import APIError, OpenAI
 from src.config import PROJECT_ROOT, load_environment, load_sections, require_env
 from src.services.chatbot import ChatbotError, ask_chatbot
 from src.services.markdown import save_articles
-from src.services.scraper import ZendeskError, fetch_articles
+from src.services.scraper import ZendeskError, fetch_initial_articles
 from src.services.sync import SyncResult, sync_articles
 from src.services.vector_store import (
     VectorStore,
@@ -21,7 +21,7 @@ from src.utils.logger import LOGGER, job_logging, safe_message, utc_timestamp, w
 
 
 def run_fetch(args: argparse.Namespace) -> None:
-    articles = fetch_articles(load_sections())
+    articles = fetch_initial_articles(load_sections())
     print(f"Fetched {len(articles)} unique articles.")
     for article in articles:
         print(f"{article.id}\t{article.section.slug}\t{article.title}")
@@ -29,7 +29,7 @@ def run_fetch(args: argparse.Namespace) -> None:
 
 def run_scrape(args: argparse.Namespace) -> None:
     output_dir = PROJECT_ROOT / "articles"
-    articles = fetch_articles(load_sections())
+    articles = fetch_initial_articles(load_sections())
     paths = save_articles(articles, output_dir)
     print(f"Saved {len(paths)} Markdown files under {output_dir}.")
 
@@ -110,25 +110,15 @@ def run_sync(args: argparse.Namespace) -> int:
         if result.failed:
             LOGGER.error("Sync finished with %s failed articles", result.failed)
 
-        status = "failed" if run_error is not None or result.failed else "success"
-        metrics = result.metrics()
-        errors = [run_error] if run_error is not None else [safe_message(error) for error in result.errors]
-        report = {
-            "started_at": started_at,
-            "finished_at": utc_timestamp(),
-            "mode": mode,
-            "status": status,
-            **metrics,
-            "errors": errors,
-            "planned_changes": result.planned_changes,
-        }
+        report = result.report(mode=mode, started_at=started_at, run_error=run_error)
         try:
             write_report(logs_dir / "sync-report.json", report)
         except OSError as exc:
             LOGGER.error("Could not write sync report: %s", job_error(exc))
             return 1
 
-        summary = " ".join(f"{name}={value}" for name, value in metrics.items())
+        status = report["status"]
+        summary = " ".join(f"{name}={value}" for name, value in result.metrics().items())
         LOGGER.info("mode=%s %s status=%s", mode, summary, status)
         return int(status == "failed")
 

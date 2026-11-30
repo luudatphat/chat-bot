@@ -3,7 +3,7 @@
 import re
 
 from openai import OpenAI
-from openai.types.responses import Response
+from openai.types.responses import Response, ResponseFileSearchToolCall
 
 from src.services.vector_store import VectorStore
 
@@ -75,15 +75,31 @@ def _format_answer(response: Response, store: VectorStore) -> str:
     if not answer or not (citation_ids or reported_urls):
         return NO_SOURCE_REPLY
 
+    sources = _verified_sources(store, searches, citation_ids, reported_urls)
+    if not sources:
+        return NO_SOURCE_REPLY
+
+    source_lines = "\n".join(f"Article URL: {url}" for url in sources)
+    return f"{answer}\n\n{source_lines}"
+
+
+def _verified_sources(
+    store: VectorStore,
+    searches: list[ResponseFileSearchToolCall],
+    citation_ids: list[str],
+    reported_urls: list[str],
+) -> list[str]:
+    """Match citations to indexed files and check URLs against retrieved results."""
     urls_by_file = {}
     retrieved_ids = set()
     for search in searches:
         for result in search.results or []:
-            if result.file_id:
-                retrieved_ids.add(result.file_id)
-                url = (result.attributes or {}).get("article_url")
-                if isinstance(url, str) and url.startswith(ARTICLE_URL_PREFIX):
-                    urls_by_file[result.file_id] = url
+            if not result.file_id:
+                continue
+            retrieved_ids.add(result.file_id)
+            url = (result.attributes or {}).get("article_url")
+            if isinstance(url, str) and url.startswith(ARTICLE_URL_PREFIX):
+                urls_by_file[result.file_id] = url
 
     possible_sources = set(citation_ids)
     if reported_urls:
@@ -92,17 +108,13 @@ def _format_answer(response: Response, store: VectorStore) -> str:
     if missing:
         # File Search may return file IDs without the attached attributes.
         for _, file in store.iter_managed_files():
+            if file.id not in missing or file.status != "completed":
+                continue
             url = (file.attributes or {}).get("article_url")
-            if file.id in missing and file.status == "completed" and isinstance(url, str):
-                if url.startswith(ARTICLE_URL_PREFIX):
-                    urls_by_file[file.id] = url
+            if isinstance(url, str) and url.startswith(ARTICLE_URL_PREFIX):
+                urls_by_file[file.id] = url
 
     cited_urls = [urls_by_file[file_id] for file_id in citation_ids if file_id in urls_by_file]
     retrieved_urls = {urls_by_file[file_id] for file_id in retrieved_ids if file_id in urls_by_file}
     cited_urls.extend(url for url in reported_urls if url in retrieved_urls)
-    sources = list(dict.fromkeys(cited_urls))[:MAX_SOURCES]
-    if not sources:
-        return NO_SOURCE_REPLY
-
-    source_lines = "\n".join(f"Article URL: {url}" for url in sources)
-    return f"{answer}\n\n{source_lines}"
+    return list(dict.fromkeys(cited_urls))[:MAX_SOURCES]
