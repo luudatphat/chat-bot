@@ -1,0 +1,4 @@
+# Runs once a day at 03:17 in the host's timezone.
+# Replace both paths, then add the line to the Docker user's crontab.
+PATH=/usr/local/bin:/usr/bin:/bin
+17 3 * * * /bin/sh "/absolute/path/to/chat-bot/deploy/run-sync.sh" >> "/absolute/path/to/chat-bot/logs/scheduler.log" 2>&1

@@ -1,0 +1,11 @@
+**
+!Dockerfile
+!.dockerignore
+!requirements.txt
+!main.py
+!src/
+!src/services/
+!src/utils/
+!src/**/*.py
+!config/
+!config/sections.json

@@ -1,89 +1,101 @@
 # chat-bot
 
-## Local setup
+Syncs OptiSigns help articles from YouTube & Other Video Platforms, Microsoft
+Apps, and Google Apps into an OpenAI Vector Store. Each run compares Article IDs
+and SHA-256 hashes, then indexes new or changed Markdown.
 
-Python 3.11 or later is required. From the repository root:
+## Test locally with Docker
 
-```sh
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python main.py --help
-python -m pytest -q
-```
+Open a terminal in the repository root, where `Dockerfile` is located.
 
-`.env.sample` lists the settings reserved for the chatbot and vector store.
-
-## Fetch the article list
-
-`python main.py fetch` prints IDs and titles from the public English help center.
-The fixed scope in `config/sections.json` covers YouTube & Other Video Platforms,
-Microsoft Apps, and Google Apps. The command expects at least 30 unique articles,
-including the required YouTube guide.
-
-## Save the articles as Markdown
+### 1. Check Docker and build the image
 
 ```sh
-python main.py scrape
+docker info --format '{{.ServerVersion}}'
+docker build -t knowledge-sync:local .
+docker run --rm --network none knowledge-sync:local --help
 ```
 
-Files are generated locally at `articles/<section-slug>/<article-id>-<article-slug>.md`.
-They contain the title, source URL, and converted article body. Relative links and
-table-of-contents anchors remain as authored in the source. Each article keeps its
-existing filename within the section if its title changes. Run `scrape` after
-cloning to generate the files for review.
+The first command prints the Docker engine version. If it cannot connect,
+start Docker Desktop or OrbStack, then try again. The last command should
+list the CLI commands, including `sync`, `scrape`, and `ask`.
 
-## Index the Markdown in OpenAI
-
-Copy `.env.sample` to `.env` and set `OPENAI_API_KEY`. Run
-`python main.py setup-store` and save the printed `VECTOR_STORE_ID` in `.env`.
-Subsequent runs of `setup-store` verify the configured store.
+### 2. Run unit tests without API credentials
 
 ```sh
-python main.py upload --article-id 360051014713
-python main.py upload
+docker run --rm --network none --entrypoint python \
+  --mount "type=bind,source=$PWD/tests,target=/app/tests,readonly" \
+  knowledge-sync:local -m pytest -q -p no:cacheprovider
 ```
 
-Use a store dedicated to these exports and run one upload at a time. Already
-indexed files with matching article IDs and SHA-256 hashes are skipped. An
-existing attachment with different Markdown bytes stops the import. If an
-upload succeeds and attachment fails, the CLI reports the uploaded file ID for
-inspection.
+Expect `48 passed`. These tests use mocked APIs and the container has
+network access disabled.
 
-OpenAI's automatic chunking currently uses 800-token chunks with 400-token
-overlap. The CLI estimates indexed chunks from the Markdown with the
-`cl100k_base` tokenizer. The Vector Store API reports indexing status and usage
-in bytes. See the [file indexing reference](https://developers.openai.com/api/reference/resources/vector_stores/subresources/files/methods/create).
-
-## Ask the chatbot
-
-Set `OPENAI_MODEL` in `.env` to a model with File Search access, such as
-`gpt-6-luna`, which was used for the Playground demo.
+### 3. Preview sync against Zendesk and OpenAI
 
 ```sh
-python main.py ask "How do I add a YouTube video?"
+test -f .env || cp .env.sample .env
 ```
 
-The CLI searches the configured store and prints up to three verified
-article URLs. The [Playground screenshot](docs/screenshots/youtube-playground.png)
-shows the YouTube question, answer, and source URL.
-
-## Sync changes from Zendesk
+Set `OPENAI_API_KEY` and `VECTOR_STORE_ID` in `.env` as plain `NAME=value`
+lines. If you need a store, leave its ID blank and run
+`docker run --rm --env-file .env knowledge-sync:local setup-store`, then
+save the printed ID in `.env`.
 
 ```sh
-python main.py sync --dry-run
-python main.py
+sh deploy/run-sync.sh sync --dry-run
+tail -n 12 logs/daily-job.log
+cat logs/sync-report.json
 ```
 
-Preview compares fresh Zendesk Markdown with the configured store. The default
-command runs one sync and exits. It skips unchanged articles, and detaches old
-versions only after the replacement indexes successfully. Failed attachments
-are detached before a retry. The 30-article minimum applies to the initial
-fetch and export. Sync leaves articles missing from the fetched sections in
-the store. Run one sync at a time for each store.
+The runner mounts `logs/` on your machine. Look for `mode=dry-run` and
+`status=success`. If the store already matches all 35 articles, you'll see
+`added=0 updated=0 skipped=35 failed=0`. The preview reads both APIs and
+reports planned changes without writing to the store.
 
-Sync writes progress to the terminal and `logs/daily-job.log`. Its latest
-result is saved in `logs/sync-report.json`, including the run mode, UTC
-timestamps, article counts, and errors. If the source count is unavailable,
-the report records `total_articles: null`. Standalone upload writes progress
-to the terminal and `logs/upload.log`.
+### 4. Run a real sync after reviewing the preview
+
+```sh
+sh deploy/run-sync.sh
+echo $?
+```
+
+The container applies changes and exits. Code `0` means success. Code `1`
+means the job failed. Read `logs/daily-job.log` for details. To test a
+failure without using an API, run `docker run --rm --network none
+knowledge-sync:local` without an env file and check for exit code `1`.
+
+## Schedule or move the job
+
+On a Linux Docker host, clone the repo, build the image and run the dry-run
+above. Replace the paths in [the cron example](deploy/knowledge-sync.cron.example)
+and add the entry with `crontab -e` under a user who can run Docker. The example
+runs at 03:17 in the host's timezone. The runner uses a fixed container name
+to prevent overlap on that Docker host. Set `SYNC_IMAGE` to use a registry image.
+
+A managed container scheduler can run the same image with its default
+entrypoint and runtime settings. Build for the target CPU architecture or use
+a multi-platform image. Configure one execution at a time, stop the old schedule
+before moving, and view stdout in the provider's job logs. Mount a writable
+`/app/logs` if the provider supports persistent files. The Vector Store holds
+the sync state, so a host move does not require copying local Markdown or logs.
+
+## Chatbot and Markdown
+
+To inspect source IDs, run `docker run --rm knowledge-sync:local fetch`.
+To export the Markdown to your machine:
+
+```sh
+mkdir -p articles
+docker run --rm --user "$(id -u):$(id -g)" \
+  --mount "type=bind,source=$PWD/articles,target=/app/articles" knowledge-sync:local scrape
+```
+
+Set `OPENAI_MODEL` in `.env` and run
+`docker run --rm --env-file .env knowledge-sync:local ask "How do I add a YouTube video?"`
+to check the chatbot.
+See the [Playground screenshot](docs/screenshots/youtube-playground.png).
+
+OpenAI's [automatic chunking](https://developers.openai.com/api/reference/resources/vector_stores/subresources/files/methods/create)
+uses 800-token chunks with 400-token overlap. The report estimates chunk counts
+using `cl100k_base`.
