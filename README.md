@@ -36,17 +36,6 @@ The sync report includes an estimated chunk count.
 
 ## How to run locally
 
-Run the commands from the repository root. If you configured `.env`, you can
-build the image and preview the sync with these two commands.
-
-```sh
-docker build -t knowledge-sync:local .
-sh deploy/run-sync.sh sync --dry-run
-```
-
-<details open>
-<summary>Show the five Docker steps</summary>
-
 The commands below pass OpenAI settings directly with `-e`. Replace the value
 after `OPENAI_API_KEY=` with your API key and `VECTOR_STORE_ID_key` with your
 Vector Store ID.
@@ -141,7 +130,6 @@ docker run --rm --user "$(id -u):$(id -g)" \
   knowledge-sync:local sync
 ```
 
-</details>
 
 ## Link to daily job logs
 
