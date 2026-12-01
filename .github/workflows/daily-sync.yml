@@ -1,0 +1,58 @@
+name: Daily Sync
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+      timezone: Asia/Ho_Chi_Minh
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview changes to the Vector Store
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: knowledge-sync-vector-store
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the Docker image
+        run: docker build -t knowledge-sync:daily .
+
+      - name: Run the sync once
+        shell: bash
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          VECTOR_STORE_ID: ${{ secrets.VECTOR_STORE_ID }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          mkdir -p logs
+          args=(sync)
+          if [[ "$DRY_RUN" == true ]]; then
+            args+=(--dry-run)
+          fi
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e OPENAI_API_KEY -e VECTOR_STORE_ID \
+            --mount "type=bind,source=$PWD/logs,target=/app/logs" \
+            knowledge-sync:daily "${args[@]}"
+
+      - name: Upload sync logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daily-sync-logs
+          path: |
+            logs/daily-job.log
+            logs/sync-report.json
+          if-no-files-found: ignore

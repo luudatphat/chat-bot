@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and test the Docker image
+        run: |
+          docker build -t knowledge-sync:ci .
+          docker run --rm --network none knowledge-sync:ci --help
+          docker run --rm --network none --entrypoint python \
+            --mount "type=bind,source=$PWD/tests,target=/app/tests,readonly" \
+            knowledge-sync:ci -m pytest -q -p no:cacheprovider
