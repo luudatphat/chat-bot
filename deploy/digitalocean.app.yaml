@@ -13,5 +13,5 @@ jobs:
     instance_count: 1
     run_command: python -m deploy.digitalocean_job --dry-run
     schedule:
-      cron: "17 3 * * *"
+      cron: "0 3 * * *"
       time_zone: Asia/Ho_Chi_Minh

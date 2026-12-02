@@ -4,7 +4,7 @@
 
 The [App Platform spec](digitalocean.app.yaml) defines one scheduled job that
 builds the existing Dockerfile from `master`. GitHub Actions runs the Docker
-build and tests. DigitalOcean runs the sync every day at 03:17 Vietnam time.
+build and tests. The production schedule is 03:00 every day, Vietnam time.
 
 ## 1. Create a Space for logs
 
@@ -65,7 +65,7 @@ build and tests. DigitalOcean runs the sync every day at 03:17 Vietnam time.
 
    ```yaml
    schedule:
-     cron: "17 3 * * *"
+     cron: "0 3 * * *"
      time_zone: Asia/Ho_Chi_Minh
    ```
 

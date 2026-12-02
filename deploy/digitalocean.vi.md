@@ -3,7 +3,7 @@
 [English guide](digitalocean.md)
 
 DigitalOcean App Platform lấy code từ nhánh `master`, build bằng Dockerfile
-hiện tại và chạy job đồng bộ lúc **03:17 sáng mỗi ngày theo giờ Việt Nam**.
+hiện tại. Lịch chạy thật là **03:00 sáng mỗi ngày theo giờ Việt Nam**.
 GitHub Actions tiếp tục build và chạy test. Các bước bên dưới dùng
 [cấu hình App Platform](digitalocean.app.yaml) của repo.
 
@@ -63,12 +63,12 @@ GitHub Actions tiếp tục build và chạy test. Các bước bên dưới dù
 ## 3. Bật đồng bộ hằng ngày và kiểm tra link log
 
 1. Sau khi dry-run thành công, đổi **Run Command** thành
-   `python -m deploy.digitalocean_job`. Đặt lịch **03:17 sáng giờ Việt Nam**
+   `python -m deploy.digitalocean_job`. Đặt lịch **03:00 sáng giờ Việt Nam**
    theo cấu hình sau.
 
    ```yaml
    schedule:
-     cron: "17 3 * * *"
+     cron: "0 3 * * *"
      time_zone: Asia/Ho_Chi_Minh
    ```
 

@@ -133,8 +133,9 @@ docker run --rm --user "$(id -u):$(id -g)" \
 
 ## Link to daily job logs
 
+The production schedule is **03:00 every day, Vietnam time (UTC+7)**.
+DigitalOcean publishes the latest live sync summary to Spaces.
 [Daily job logs](https://knowledge-sync-logs-phat.sgp1.digitaloceanspaces.com/latest.log)
-shows the latest live sync summary after the first live run publishes it.
 
 The scheduled dry-run publishes a separate summary to Spaces.
 [Latest scheduled dry-run log](https://knowledge-sync-logs-phat.sgp1.digitaloceanspaces.com/latest-dry-run.log)
