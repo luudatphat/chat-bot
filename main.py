@@ -3,6 +3,7 @@
 import argparse
 import os
 import sys
+from pathlib import Path
 
 from openai import APIError, OpenAI
 
@@ -87,10 +88,11 @@ def run_ask(args: argparse.Namespace) -> None:
     print(answer)
 
 
-def run_sync(args: argparse.Namespace) -> int:
+def run_sync(args: argparse.Namespace, *, logs_dir: Path | None = None) -> int:
     started_at = utc_timestamp()
     mode = "dry-run" if args.dry_run else "sync"
-    logs_dir = PROJECT_ROOT / "logs"
+    if logs_dir is None:
+        logs_dir = PROJECT_ROOT / "logs"
     with job_logging(logs_dir / "daily-job.log"):
         LOGGER.info("Sync started mode=%s", mode)
         result = SyncResult(total_articles=None)

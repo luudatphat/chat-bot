@@ -1,11 +1,6 @@
 name: Daily Sync
 
 on:
-  schedule:
-    # 20:17 UTC is 03:17 the next day in Vietnam (UTC+7).
-    - cron: '17 20 * * *'
-    # Temporary dry-run on December 2 at 11:30 in Vietnam.
-    - cron: '30 4 2 12 *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -37,9 +32,7 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           VECTOR_STORE_ID: ${{ secrets.VECTOR_STORE_ID }}
-          DRY_RUN: >-
-            ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) ||
-                (github.event_name == 'schedule' && github.event.schedule == '30 4 2 12 *') }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           mkdir -p logs
           args=(sync)

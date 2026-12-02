@@ -1,0 +1,17 @@
+name: knowledge-sync
+region: sgp
+jobs:
+  - name: daily-sync
+    kind: SCHEDULED
+    github:
+      repo: luudatphat/chat-bot
+      branch: master
+      deploy_on_push: false
+    source_dir: /
+    dockerfile_path: Dockerfile
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    instance_count: 1
+    run_command: python -m deploy.digitalocean_job --dry-run
+    schedule:
+      cron: "17 3 * * *"
+      time_zone: Asia/Ho_Chi_Minh

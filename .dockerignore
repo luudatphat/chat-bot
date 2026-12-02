@@ -9,3 +9,5 @@
 !src/**/*.py
 !config/
 !config/sections.json
+!deploy/
+!deploy/digitalocean_job.py

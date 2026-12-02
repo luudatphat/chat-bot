@@ -133,15 +133,12 @@ docker run --rm --user "$(id -u):$(id -g)" \
 
 ## Link to daily job logs
 
-Link : <a href="https://github.com/luudatphat/chat-bot/actions/workflows/daily-sync.yml">Daily job logs</a>
+DigitalOcean App Platform is the target for the daily schedule. Follow the
+[deployment guide](deploy/digitalocean.md) to set up the job and its public
+Spaces log. The public link will be available after the first live run.
 
-1. Choose a run from the **Daily Sync** workflow.
-
-   <a href="docs/screenshots/daily-job-01.png"><img src="docs/screenshots/daily-job-01.png" width="650" alt="Daily Sync workflow showing where to select a run."></a>
-
-2. In **Summary → Artifacts**, download `daily-sync-logs`. The archive contains `daily-job.log` and `sync-report.json`.
-
-   <a href="docs/screenshots/daily-job-02.png"><img src="docs/screenshots/daily-job-02.png" width="650" alt="Daily Sync run summary showing the download button for the daily-sync-logs artifact."></a>
+Earlier manual runs and their artifacts are available in
+[GitHub Actions](https://github.com/luudatphat/chat-bot/actions/workflows/daily-sync.yml).
 
 ## Screenshot of assistant answering a sample question
 
