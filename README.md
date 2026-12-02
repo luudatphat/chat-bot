@@ -133,9 +133,13 @@ docker run --rm --user "$(id -u):$(id -g)" \
 
 ## Link to daily job logs
 
-DigitalOcean App Platform is the target for the daily schedule. Follow the
-[deployment guide](deploy/digitalocean.md) to set up the job and its public
-Spaces log. The public link will be available after the first live run.
+[Daily job logs](https://knowledge-sync-logs-phat.sgp1.digitaloceanspaces.com/latest.log)
+shows the latest live sync summary after the first live run publishes it.
+
+The scheduled dry-run publishes a separate summary to Spaces.
+[Latest scheduled dry-run log](https://knowledge-sync-logs-phat.sgp1.digitaloceanspaces.com/latest-dry-run.log)
+
+See the [deployment guide](deploy/digitalocean.md) for setup and the live schedule.
 
 Earlier manual runs and their artifacts are available in
 [GitHub Actions](https://github.com/luudatphat/chat-bot/actions/workflows/daily-sync.yml).
