@@ -60,15 +60,15 @@ docker run --rm --network none --entrypoint python \
 ```sh
 docker run --rm knowledge-sync:local fetch
 
-mkdir -p articles logs
+mkdir -p articles
 
 docker run --rm --user "$(id -u):$(id -g)" \
   --mount "type=bind,source=$PWD/articles,target=/app/articles" \
   knowledge-sync:local scrape
 ```
 
-`mkdir` creates `articles/` and `logs/` in your local clone. The bind mount
-keeps the exported Markdown on your machine after the container exits.
+`mkdir` creates `articles/` in your local clone. The bind mount keeps the
+exported Markdown on your machine after the container exits.
 
 ### 3. Upload Markdown to the Vector Store
 
@@ -80,6 +80,8 @@ docker run --rm -e OPENAI_API_KEY=OPENAI_API_KEY knowledge-sync:local setup-stor
 ```
 
 ```sh
+mkdir -p logs
+
 docker run --rm --user "$(id -u):$(id -g)" \
   -e OPENAI_API_KEY=OPENAI_API_KEY \
   -e VECTOR_STORE_ID=VECTOR_STORE_ID_key \
